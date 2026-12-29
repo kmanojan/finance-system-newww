@@ -56,6 +56,24 @@
     box-sizing: border-box;
     font-size: 16px;
 }
+.li-include-overdue {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-height: 44px;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--text-main);
+    cursor: pointer;
+}
+.li-include-overdue input {
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    flex: none;
+    accent-color: var(--action);
+}
 .li-summary-preview { margin-top: 20px; }
 .li-summary-dialog textarea {
     box-sizing: border-box;

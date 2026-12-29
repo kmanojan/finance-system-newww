@@ -113,7 +113,7 @@
                 <button type="button" class="btn-close" aria-label="Close" onclick="closeModal('loanWeeklySummaryModal')">&times;</button>
             </div>
             <div class="modal-body">
-                <p class="li-summary-hint" id="loan-range-hint">Include loans whose next unpaid due date falls within these dates. @if($hasFilters)Your loan filters also apply.@endif</p>
+                <p class="li-summary-hint" id="loan-range-hint">Show overdue balances and the next payment due in this range for each loan. @if($hasFilters)Your loan filters also apply.@endif</p>
                 <form class="li-summary-range" aria-describedby="loan-range-hint">
                     <div class="li-field">
                         <label for="loan-due-from">From date</label>
@@ -124,6 +124,10 @@
                         <input id="loan-due-to" type="date" name="due_to" value="{{ $weekStart->addDays(6)->toDateString() }}" required>
                     </div>
                     <button type="submit" class="li-button" data-no-spinner>Preview message</button>
+                    <label class="li-include-overdue">
+                        <input type="checkbox" name="include_overdue" checked>
+                        Include overdue payments from before this range
+                    </label>
                 </form>
                 <div class="li-summary-preview" hidden>
                     <label class="form-label" for="loan-weekly-message">WhatsApp message</label>

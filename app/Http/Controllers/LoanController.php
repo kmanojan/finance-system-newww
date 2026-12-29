@@ -34,6 +34,7 @@ class LoanController extends Controller
         $dueRange = $request->validate([
             'due_from' => 'required|date_format:Y-m-d',
             'due_to' => 'required|date_format:Y-m-d|after_or_equal:due_from',
+            'include_overdue' => 'sometimes|boolean',
         ]);
 
         return DB::transaction(function () use ($request, $dueRange) {
@@ -166,6 +167,7 @@ class LoanController extends Controller
             return response()->json(LoanWeeklySummary::build(
                 $loans, $schedulesByLoan, $recordsByLoan, $partiesById,
                 $dueRange['due_from'], $dueRange['due_to'], $filtered,
+                (bool) ($dueRange['include_overdue'] ?? true),
             ))->header('Cache-Control', 'private, no-store');
         }
 

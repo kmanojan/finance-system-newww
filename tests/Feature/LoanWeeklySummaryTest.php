@@ -23,7 +23,10 @@ class LoanWeeklySummaryTest extends TestCase
     {
         $this->get('/loans')->assertOk()
             ->assertSee('name="due_from" value="2026-11-23"', false)
-            ->assertSee('name="due_to" value="2026-11-29"', false);
+            ->assertSee('name="due_to" value="2026-11-29"', false)
+            ->assertSee('name="include_overdue" checked', false);
+        $this->getJson('/loans/weekly-summary?due_from=2026-11-23&due_to=2026-11-29&include_overdue=invalid')
+            ->assertUnprocessable()->assertJsonValidationErrors('include_overdue');
         $this->getJson('/loans/weekly-summary')->assertUnprocessable()->assertJsonValidationErrors(['due_from', 'due_to']);
         $this->getJson('/loans/weekly-summary?due_from=2026-11-29&due_to=2026-11-23')
             ->assertUnprocessable()->assertJsonValidationErrors('due_to');
@@ -31,7 +34,7 @@ class LoanWeeklySummaryTest extends TestCase
             ->assertUnprocessable()->assertJsonValidationErrors('due_from');
     }
 
-    public function test_whatsapp_message_shows_only_the_first_unpaid_due_and_real_payment_dates(): void
+    public function test_whatsapp_message_shows_arrears_and_only_the_next_upcoming_due_with_real_payment_dates(): void
     {
         $company = DB::table('companies')->insertGetId(['name' => 'Example company']);
         $department = DB::table('departments')->insertGetId(['company_id' => $company, 'name' => 'Finance']);
@@ -81,12 +84,17 @@ As of 25 Nov 2026 · Filtered loans
 *Overdue* · 23 Nov 2026
 Original loan · LKR 100,000
 Interest due · LKR 5,000 · Partially paid
+*Upcoming* · 30 Nov 2026
+Interest due · LKR 4,500 · Unpaid
 Last paid · 25 Nov 2026
 TEXT, $wednesday);
 
-        // The later interest and maturity fall in range, but an earlier instalment is unpaid.
-        $this->getJson('/loans/weekly-summary?due_from=2026-11-24&due_to=2026-12-31')
+        $this->getJson('/loans/weekly-summary?due_from=2026-11-24&due_to=2026-11-29&include_overdue=0')
             ->assertOk()->assertExactJson(['count' => 0, 'message' => '']);
+        $next = $this->getJson('/loans/weekly-summary?due_from=2026-11-24&due_to=2026-12-31&include_overdue=0')
+            ->assertOk()->assertJsonPath('count', 1)->json('message');
+        $this->assertStringContainsString('*Upcoming* · 30 Nov 2026', $next);
+        $this->assertStringNotContainsString('*Overdue*', $next);
         $this->assertDatabaseCount('transactions', 2);
     }
 
@@ -105,7 +113,7 @@ TEXT, $wednesday);
         ] as [$code, $date, $status]) {
             DB::table('loans')->insert($fields + ['loan_code' => $code, 'maturity_date' => $date, 'status' => $status]);
         }
-        $url = '/loans/weekly-summary?due_from=2027-12-28&due_to=2027-12-30';
+        $url = '/loans/weekly-summary?due_from=2027-12-28&due_to=2027-12-30&include_overdue=0';
         $message = $this->getJson($url)->assertOk()->assertJsonPath('count', 3)->json('message');
         $this->assertStringContainsString("*LN-LATE · Party A*\n*Overdue* · 28 Dec 2027\nOriginal loan · LKR 300,000", $message);
         $this->assertStringContainsString("*LN-TODAY · Party A*\n*Due today* · 29 Dec 2027", $message);
@@ -114,6 +122,66 @@ TEXT, $wednesday);
         $this->assertMatchesRegularExpression('/LN-LATE.*LN-TODAY.*LN-FUTURE/s', $message);
         $this->getJson($url.'&search=LN-LATE')->assertJsonPath('count', 1);
         $this->getJson($url.'&start_date=2027-12-01')->assertJsonPath('count', 0);
+    }
+
+    public function test_active_preview_carries_overdue_loans_across_pages_without_hiding_interest_or_duplicating_principal(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-29 09:00', 'Asia/Colombo'));
+        $fields = ['lender_name' => 'Example', 'principal_amount' => 10000, 'currency' => 'LKR',
+            'claimed_date' => '2026-10-01', 'status' => 'active'];
+        $create = fn ($code, $maturity) => DB::table('loans')->insertGetId($fields + [
+            'loan_code' => $code, 'maturity_date' => $maturity,
+        ]);
+        $principalFirst = $create('LN-0108', '2026-12-23');
+        $principalOnly = $create('LN-0107', '2026-12-28');
+        $interestOnly = $create('LN-0103', '2027-01-20');
+        $daily = $create('LN-0099', null);
+        $create('LN-LATER', '2027-01-04');
+        $create('LN-UNDATED', null);
+        foreach ([
+            [$principalFirst, '2026-12-28', 100, 0, 'pending'],
+            [$principalOnly, '2026-12-24', 100, 100, 'paid'],
+            [$interestOnly, '2026-12-20', 300, 0, 'overdue'],
+            [$daily, '2026-12-16', 200, 30, 'partially_paid'],
+            [$daily, '2026-12-17', 200, 0, 'skipped'],
+            [$daily, '2026-12-28', 200, 0, 'pending'],
+        ] as [$loan, $due, $amount, $paid, $status]) {
+            DB::table('loan_interest_schedule')->insert([
+                'loan_id' => $loan, 'due_date' => $due, 'interest_amount' => $amount,
+                'paid_amount' => $paid, 'status' => $status,
+            ]);
+        }
+
+        $url = '/loans/weekly-summary?status=active&page=4&due_from=2026-12-28&due_to=2027-01-03';
+        $message = $this->getJson($url)->assertOk()->assertJsonPath('count', 4)->json('message');
+        $this->assertStringContainsString('earlier overdue payments', $message);
+        foreach (['LN-0108', 'LN-0107', 'LN-0103', 'LN-0099'] as $code) {
+            $this->assertSame(1, substr_count($message, $code));
+        }
+        $this->assertStringContainsString("*LN-0108 · Example*\n*Overdue* · 23 Dec 2026\nOriginal loan · LKR 10,000\nPrincipal due · LKR 10,000 · Unpaid\n*Overdue* · 28 Dec 2026\nInterest due · LKR 100", $message);
+        $this->assertStringContainsString('Interest through 28 Dec 2026 · LKR 370 · Partially paid', $message);
+        $this->assertSame(2, substr_count($message, 'Principal due'));
+        $this->assertSame(1, substr_count($message, 'Interest due · LKR 100'));
+        $strict = $this->getJson($url.'&include_overdue=0')->assertOk()->assertJsonPath('count', 3)->json('message');
+        $this->assertStringContainsString('LN-0108', $strict);
+        $this->assertStringContainsString('Interest due · LKR 200', $strict);
+        $this->assertStringNotContainsString('LN-0103', $strict);
+        $this->assertStringNotContainsString('23 Dec 2026', $strict);
+        $this->assertSame(1, substr_count($strict, 'Principal due'));
+    }
+
+    public function test_end_date_caps_arrears_and_a_future_range_does_not_pull_in_earlier_upcoming_payments(): void
+    {
+        foreach (['2026-11-19', '2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27'] as $date) {
+            DB::table('loans')->insert(['lender_name' => 'Example', 'principal_amount' => 500,
+                'currency' => 'LKR', 'claimed_date' => '2026-11-01', 'maturity_date' => $date, 'status' => 'active']);
+        }
+        $this->getJson('/loans/weekly-summary?due_from=2026-11-20&due_to=2026-11-22')
+            ->assertOk()->assertJsonPath('count', 1);
+        $message = $this->getJson('/loans/weekly-summary?due_from=2026-11-27&due_to=2026-11-27')
+            ->assertOk()->assertJsonPath('count', 3)->json('message');
+        $this->assertStringNotContainsString('*Due today*', $message);
+        $this->assertStringNotContainsString('26 Nov 2026', $message);
     }
 
     public function test_paid_and_skipped_rows_are_excluded_and_same_day_dues_share_one_block(): void

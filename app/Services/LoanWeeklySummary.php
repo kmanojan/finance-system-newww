@@ -17,6 +17,7 @@ class LoanWeeklySummary
         string $from,
         string $to,
         bool $filtered,
+        bool $includeOverdue = true,
     ): array {
         $today = CarbonImmutable::today('Asia/Colombo')->toDateString();
         $loans = $loans->whereIn('status', ['active', 'defaulted'])
@@ -33,6 +34,7 @@ class LoanWeeklySummary
         $transactions = $transactions->groupBy('reference_no');
 
         $blocks = [];
+        $hasEarlierDues = false;
         foreach ($loans as $loan) {
             $schedules = $schedulesByLoan->get($loan->id, collect());
             $records = $recordsByLoan->get($loan->id, collect())
@@ -69,33 +71,39 @@ class LoanWeeklySummary
                 }
             }
 
-            // An older unpaid instalment always takes precedence, even outside the range.
-            ksort($dues);
+            $dues = self::reportDues($dues, $from, $to, $today, $includeOverdue);
             $next = array_key_first($dues);
-            if ($next === null || $next < $from || $next > $to) {
+            if ($next === null) {
                 continue;
             }
 
-            $amounts = $dues[$next];
+            $hasEarlierDues = $hasEarlierDues || $next < $from;
             $code = $loan->loan_code ?: 'LN-'.str_pad($loan->id, 4, '0', STR_PAD_LEFT);
             $party = $parties->get($loan->party_id)?->name ?: $loan->lender_name;
             $party = trim(preg_replace('/\s+/u', ' ', $party ?? '')) ?: 'Party not recorded';
             $heading = str_replace('*', '∗', "{$code} · {$party}");
-            $status = match (true) {
-                $next < $today => 'Overdue',
-                $next === $today => 'Due today',
-                default => 'Upcoming',
-            };
             $money = fn (int $amount) => $loan->currency.' '.number_format($amount / 100, $amount % 100 ? 2 : 0);
-            $lines = [
-                "*{$heading}*",
-                "*{$status}* · ".self::label($next),
-                'Original loan · '.$money(self::cents($loan->principal_amount)),
-            ];
-            foreach (['interest', 'principal'] as $kind) {
-                if (isset($amounts[$kind])) {
+            $lines = ["*{$heading}*"];
+            foreach ($dues as $date => $amounts) {
+                $status = match (true) {
+                    $date < $today => 'Overdue',
+                    $date === $today => 'Due today',
+                    default => 'Upcoming',
+                };
+                $lines[] = "*{$status}* · ".self::label($date);
+                if ($date === $next) {
+                    $lines[] = 'Original loan · '.$money(self::cents($loan->principal_amount));
+                }
+                foreach (['interest', 'principal'] as $kind) {
+                    if (! isset($amounts[$kind])) {
+                        continue;
+                    }
                     $payment = $amounts[$kind.'Paid'] ? 'Partially paid' : 'Unpaid';
-                    $lines[] = ucfirst($kind).' due · '.$money($amounts[$kind])." · {$payment}";
+                    $label = ucfirst($kind).' due';
+                    if ($kind === 'interest' && isset($amounts['interestThrough'])) {
+                        $label = 'Interest through '.self::label($amounts['interestThrough']);
+                    }
+                    $lines[] = $label.' · '.$money($amounts[$kind])." · {$payment}";
                 }
             }
             $lines[] = 'Last paid · '.self::label($lastPaid);
@@ -105,12 +113,51 @@ class LoanWeeklySummary
         ksort($blocks);
         $messages = array_merge(...array_values($blocks));
         $range = $from === $to ? self::label($from) : self::label($from).' to '.self::label($to);
+        if ($hasEarlierDues) {
+            $range .= ' + earlier overdue payments';
+        }
         $header = "*Pending loan payments*\n{$range}\nAs of ".self::label($today).($filtered ? ' · Filtered loans' : '');
 
         return [
             'count' => count($messages),
             'message' => $messages ? $header."\n\n".implode("\n\n", $messages) : '',
         ];
+    }
+
+    private static function reportDues(array $dues, string $from, string $to, string $today, bool $includeOverdue): array
+    {
+        ksort($dues);
+        $selected = [];
+        $firstOverdueInterest = null;
+        foreach ($dues as $date => $amounts) {
+            if ($date > $to) {
+                break;
+            }
+            if ($date < $from && (! $includeOverdue || $date >= $today)) {
+                continue;
+            }
+            // Carry arrears separately so they never hide the next payment in the range.
+            if ($date >= $today) {
+                $selected[$date] = $amounts;
+                break;
+            }
+
+            // Keep the principal's own due date, but total repeated overdue interest once.
+            if (isset($amounts['interest'])) {
+                $firstOverdueInterest ??= $date;
+                if ($firstOverdueInterest !== $date) {
+                    $selected[$firstOverdueInterest]['interest'] += $amounts['interest'];
+                    $selected[$firstOverdueInterest]['interestPaid'] = $selected[$firstOverdueInterest]['interestPaid'] || $amounts['interestPaid'];
+                    $selected[$firstOverdueInterest]['interestThrough'] = $date;
+                    unset($amounts['interest'], $amounts['interestPaid']);
+                }
+            }
+            if ($amounts) {
+                $selected[$date] = $amounts;
+            }
+        }
+
+        return $selected;
     }
 
     private static function interestEntries(object $loan, object $period, Collection $transactions): array

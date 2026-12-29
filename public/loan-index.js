@@ -72,6 +72,7 @@ function toggleAllAccordions() {
         const url = new URL(open.dataset.summaryUrl, window.location.href);
         url.searchParams.set('due_from', from.value);
         url.searchParams.set('due_to', to.value);
+        url.searchParams.set('include_overdue', form.elements.include_overdue.checked ? '1' : '0');
 
         try {
             const response = await fetch(url, {
