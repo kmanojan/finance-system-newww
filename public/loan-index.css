@@ -22,3 +22,55 @@
 .li-balance{position:relative}.li-balance>span{padding-right:40px;display:block}.li-balance-help{position:absolute;top:8px;right:8px;margin:0;z-index:4}.li-balance-help summary{width:44px;height:44px;justify-content:center;font-size:0;gap:0}.li-balance-help summary ion-icon{font-size:19px}.li-balance-help p{position:absolute;top:44px;right:0;width:min(300px,calc(100vw - 80px));padding:16px;border:1px solid var(--border);border-radius:var(--radius-control);background:var(--bg-card);color:var(--text-main);box-shadow:0 4px 18px #0001;margin:0}
 @media(max-width:700px){.li-header p{display:none}.li-header{align-items:center}.li-balance{padding:16px}.li-balance>strong{margin:6px 0 10px}.li-metrics{padding-block:12px;gap:12px 0}.li-metrics dd{font-size:16px;line-height:1.35;margin:5px 0}.li-metrics dd small{display:block;margin-bottom:2px}.li-metrics>div:last-child dd small{display:inline}.li-metrics p{font-size:11px;line-height:1.5}.li-register-header{padding-block:16px 12px}.li-icon{width:44px}.li-actions{gap:4px}.li-actions .li-view{min-width:44px}}
 @media(max-width:380px){.li-header{flex-wrap:nowrap}.li-header>.li-button{width:auto}.li-header h1{font-size:21px}.li-date{grid-column:1/-1}.li-actions{grid-column:1/-1;grid-row:4;justify-content:flex-end}}
+
+.li-header-actions {
+    display: flex;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+.li-summary-dialog {
+    max-width: 720px;
+    display: flex;
+    flex-direction: column;
+}
+.li-summary-dialog .modal-body {
+    overflow-y: auto;
+    min-height: 0;
+}
+.li-summary-dialog textarea {
+    display: block;
+    width: 100%;
+    min-height: 112px;
+    max-height: 44dvh;
+    resize: vertical;
+    padding: 12px;
+    border: 1px solid var(--control-border);
+    border-radius: var(--radius-control);
+    background: var(--bg-page);
+    color: var(--text-main);
+    font: inherit;
+    font-size: 14px;
+    line-height: 1.6;
+    font-variant-numeric: tabular-nums;
+}
+.li-summary-dialog textarea:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+.li-summary-status {
+    min-height: 1.6em;
+    margin: 8px 0 0;
+    color: var(--text-muted);
+    font-size: 13px;
+}
+.li-summary-dialog button:disabled {
+    opacity: .65;
+    cursor: default;
+}
+@media (max-width: 700px) {
+    .li-header { flex-wrap: wrap; }
+    .li-header-actions { flex-basis: 100%; }
+    .li-summary-dialog textarea { font-size: 16px; }
+}

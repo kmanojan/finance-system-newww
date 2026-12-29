@@ -29,3 +29,53 @@ function toggleAllAccordions() {
     sync();
     mobile.addEventListener('change', sync);
 })();
+
+(() => {
+    const open = document.querySelector('[data-loan-summary-open]');
+    const dialog = document.getElementById('loanWeeklySummaryModal');
+    if (!open || !dialog) return;
+
+    const preview = document.getElementById('loan-weekly-message');
+    const copy = dialog.querySelector('[data-loan-summary-copy]');
+    const status = dialog.querySelector('[data-loan-summary-status]');
+    let request;
+
+    open.addEventListener('click', async () => {
+        request?.abort();
+        const current = new AbortController();
+        request = current;
+        preview.value = '';
+        copy.disabled = true;
+        status.textContent = 'Preparing the loan update…';
+        openModal(dialog.id);
+
+        try {
+            const response = await fetch(open.dataset.summaryUrl, {
+                headers: {'Accept': 'application/json'},
+                cache: 'no-store',
+                signal: current.signal,
+            });
+            if (!response.ok) throw new Error('Could not load loan update');
+            const result = await response.json();
+            if (request !== current || current.signal.aborted) return;
+            if (typeof result.message !== 'string' || !result.message) throw new Error('Loan update is empty');
+            preview.value = result.message;
+            copy.disabled = false;
+            status.textContent = 'Ready to copy.';
+        } catch {
+            if (request !== current || current.signal.aborted) return;
+            status.textContent = 'Could not load the loan update. Close this window and try again.';
+        }
+    });
+
+    copy.addEventListener('click', async () => {
+        try {
+            await navigator.clipboard.writeText(preview.value);
+            status.textContent = 'Copied. Paste the message into WhatsApp.';
+        } catch {
+            preview.focus();
+            preview.select();
+            status.textContent = 'Message selected. Use your device’s Copy command.';
+        }
+    });
+})();

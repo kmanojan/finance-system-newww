@@ -8,7 +8,7 @@
 @endsection
 
 @section('content')
-<link rel="stylesheet" href="{{ asset('loan-index.css') }}?v={{ filemtime(public_path('loan-index.css')) }}">
+<link rel="stylesheet" href="{{ asset('loan-index.css') }}?v={{ hash_file('sha256', public_path('loan-index.css')) }}">
 @php
     $currStatus = request('status', 'all');
     $queryParams = request()->except(['status', 'page']);
@@ -17,7 +17,12 @@
 <div class="li-workspace">
     <header class="li-header">
         <div><h1>Third-party loans</h1><p>Borrowings, repayments and the balance still to settle.</p></div>
-        <button type="button" class="li-button li-primary" onclick="openModal('createLoanModal')"><ion-icon name="add-outline" aria-hidden="true"></ion-icon> Record loan</button>
+        <div class="li-header-actions">
+            <button type="button" class="li-button" data-loan-summary-open data-summary-url="{{ route('loans.weekly-summary', request()->only(['status', 'search', 'party_id', 'start_date', 'end_date', 'from', 'to'])) }}">
+                <ion-icon name="copy-outline" aria-hidden="true"></ion-icon> Copy pending loans
+            </button>
+            <button type="button" class="li-button li-primary" onclick="openModal('createLoanModal')"><ion-icon name="add-outline" aria-hidden="true"></ion-icon> Record loan</button>
+        </div>
     </header>
 
     <section class="li-overview" aria-label="Loan balances for current filters">
@@ -94,10 +99,30 @@
         @if($loans->count())<footer class="li-pagination"><span>Showing {{ $loans->firstItem() }}–{{ $loans->lastItem() }} of {{ $loans->total() }} loans</span>{{ $loans->links() }}</footer>@endif
     </section>
 </div>
-<script src="{{ asset('loan-index.js') }}?v={{ filemtime(public_path('loan-index.js')) }}" defer></script>
+<script src="{{ asset('loan-index.js') }}?v={{ hash_file('sha256', public_path('loan-index.js')) }}" defer></script>
 @endsection
 
 @section('modals')
+    <div class="modal-backdrop" id="loanWeeklySummaryModal">
+        <div class="modal-card li-summary-dialog">
+            <div class="modal-header">
+                <h2 class="modal-title">Loan update for WhatsApp</h2>
+                <button type="button" class="btn-close" aria-label="Close" onclick="closeModal('loanWeeklySummaryModal')">&times;</button>
+            </div>
+            <div class="modal-body">
+                <label class="form-label" for="loan-weekly-message">Message preview</label>
+                <textarea id="loan-weekly-message" rows="14" readonly></textarea>
+                <p class="li-summary-status" data-loan-summary-status role="status" aria-live="polite"></p>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="li-button" onclick="closeModal('loanWeeklySummaryModal')">Close</button>
+                <button type="button" class="li-button li-primary" data-loan-summary-copy disabled>
+                    <ion-icon name="copy-outline" aria-hidden="true"></ion-icon> Copy message
+                </button>
+            </div>
+        </div>
+    </div>
+
 <!-- Change Status Modal -->
 <div class="modal-backdrop" id="changeStatusModal">
     <div class="modal-card">

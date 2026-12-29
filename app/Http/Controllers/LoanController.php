@@ -10,6 +10,7 @@ use App\Services\LoanInterestPaymentService;
 use App\Services\LoanMentionSearch;
 use App\Services\LoanPrincipalCorrectionService;
 use App\Services\LoanSettlementNoteService;
+use App\Services\LoanWeeklySummary;
 use App\Services\PeriodLockService;
 use App\Services\TransactionPostingService;
 use Carbon\Carbon;
@@ -24,6 +25,22 @@ use Illuminate\Validation\ValidationException;
 class LoanController extends Controller
 {
     public function index(Request $request)
+    {
+        return $this->register($request);
+    }
+
+    public function weeklySummary(Request $request)
+    {
+        return DB::transaction(function () use ($request) {
+            if (DB::getDriverName() === 'pgsql' && DB::transactionLevel() === 1) {
+                DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+            }
+
+            return $this->register($request, weeklySummary: true);
+        });
+    }
+
+    private function register(Request $request, bool $weeklySummary = false)
     {
         $query = DB::table('loans')->orderBy('created_at', 'desc');
 
@@ -135,6 +152,15 @@ class LoanController extends Controller
             $loan->net_disbursed = ! empty($loan->is_upfront_interest ?? null)
                 ? max(0, ($loan->principal_amount ?? 0) - (($loan->upfront_interest_amount ?? null) ?: ($loan->interest_amount ?? 0)))
                 : ($loan->principal_amount ?? 0);
+        }
+
+        if ($weeklySummary) {
+            $filtered = $search !== '' || $startDate || $endDate || $request->filled('party_id')
+                || ($request->filled('status') && $request->input('status') !== 'all');
+
+            return response()->json([
+                'message' => LoanWeeklySummary::text($loans, $schedulesByLoan, $recordsByLoan, $partiesById, $filtered),
+            ])->header('Cache-Control', 'private, no-store');
         }
 
         $totalWantToPaid = $loans->whereIn('status', ['active', 'pending', 'defaulted'])->sum('total_outstanding');

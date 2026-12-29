@@ -352,6 +352,7 @@ Route::middleware(['auth', AuthorizeWorkspace::class, AtomicWorkspaceWrite::clas
     Route::get('/invoices/{id}/view', [InvoiceController::class, 'viewPdf']);
 
     Route::get('/loans', [LoanController::class, 'index']);
+    Route::get('/loans/weekly-summary', [LoanController::class, 'weeklySummary'])->name('loans.weekly-summary');
     Route::get('/loans/schedules', [LoanController::class, 'schedules']);
     Route::get('/loans/settlements', [LoanController::class, 'settlements']);
     Route::get('/loans/party-report', [LoanController::class, 'partyReport']);
