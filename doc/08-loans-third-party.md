@@ -213,6 +213,8 @@ The loan register now prioritises **Total to settle**, with unpaid principal and
 
 - An aligned desktop register shows the loan code, lender, status, original principal, full settlement balance, next due/settled date and quick actions. On phones, each loan becomes a labelled list item with touch-sized controls.
 - Search, the shared party selector, borrowing-date filters, status links and pagination remain available. Mobile lender/date filters expand on request. Switching status resets pagination, and empty filtered results offer Clear filters.
+- **Copy pending loans** opens a WhatsApp preview with editable From and To dates, initially Monday through Sunday in Sri Lanka. The report uses the current register filters across all pages. It finds each active or defaulted loan’s earliest unpaid interest or principal maturity date before checking the inclusive range. An older unpaid amount takes precedence over any later instalment.
+- Each loan appears once, with its code, party, original principal, remaining amounts due on that date, payment status and last recorded payment date. Unpaid dates before today are overdue. Changing either date clears the preview. Copying does not send a message or change loan records.
 - Details expand with keyboard-accessible buttons that announce their state. Expand/collapse all stays in sync with individual rows. Detail panels retain principal repayments, interest, facility terms, bank, guarantor, collateral, description, status and delete actions.
 - Light and dark themes use the shared typography, violet action, balance, border and status tokens. New scoped assets are `public/loan-index.css` and `public/loan-index.js`. Create/edit forms, payment rules and database records are unchanged.
 

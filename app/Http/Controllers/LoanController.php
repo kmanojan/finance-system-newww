@@ -31,16 +31,21 @@ class LoanController extends Controller
 
     public function weeklySummary(Request $request)
     {
-        return DB::transaction(function () use ($request) {
+        $dueRange = $request->validate([
+            'due_from' => 'required|date_format:Y-m-d',
+            'due_to' => 'required|date_format:Y-m-d|after_or_equal:due_from',
+        ]);
+
+        return DB::transaction(function () use ($request, $dueRange) {
             if (DB::getDriverName() === 'pgsql' && DB::transactionLevel() === 1) {
                 DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
             }
 
-            return $this->register($request, weeklySummary: true);
+            return $this->register($request, $dueRange);
         });
     }
 
-    private function register(Request $request, bool $weeklySummary = false)
+    private function register(Request $request, ?array $dueRange = null)
     {
         $query = DB::table('loans')->orderBy('created_at', 'desc');
 
@@ -154,13 +159,14 @@ class LoanController extends Controller
                 : ($loan->principal_amount ?? 0);
         }
 
-        if ($weeklySummary) {
+        if ($dueRange !== null) {
             $filtered = $search !== '' || $startDate || $endDate || $request->filled('party_id')
                 || ($request->filled('status') && $request->input('status') !== 'all');
 
-            return response()->json([
-                'message' => LoanWeeklySummary::text($loans, $schedulesByLoan, $recordsByLoan, $partiesById, $filtered),
-            ])->header('Cache-Control', 'private, no-store');
+            return response()->json(LoanWeeklySummary::build(
+                $loans, $schedulesByLoan, $recordsByLoan, $partiesById,
+                $dueRange['due_from'], $dueRange['due_to'], $filtered,
+            ))->header('Cache-Control', 'private, no-store');
         }
 
         $totalWantToPaid = $loans->whereIn('status', ['active', 'pending', 'defaulted'])->sum('total_outstanding');

@@ -35,22 +35,46 @@ function toggleAllAccordions() {
     const dialog = document.getElementById('loanWeeklySummaryModal');
     if (!open || !dialog) return;
 
+    const form = dialog.querySelector('.li-summary-range');
+    const generate = form.querySelector('button');
+    const from = form.elements.due_from;
+    const to = form.elements.due_to;
     const preview = document.getElementById('loan-weekly-message');
     const copy = dialog.querySelector('[data-loan-summary-copy]');
     const status = dialog.querySelector('[data-loan-summary-status]');
     let request;
 
-    open.addEventListener('click', async () => {
+    function clearPreview() {
         request?.abort();
+        request = null;
+        to.min = from.value;
+        generate.removeAttribute('aria-disabled');
+        preview.value = '';
+        preview.parentElement.hidden = true;
+        copy.disabled = true;
+        status.textContent = '';
+    }
+
+    open.addEventListener('click', () => {
+        clearPreview();
+        openModal(dialog.id);
+    });
+
+    form.addEventListener('input', clearPreview);
+    form.addEventListener('submit', async event => {
+        event.preventDefault();
+        if (generate.hasAttribute('aria-disabled')) return;
+        clearPreview();
         const current = new AbortController();
         request = current;
-        preview.value = '';
-        copy.disabled = true;
-        status.textContent = 'Preparing the loan update…';
-        openModal(dialog.id);
+        generate.setAttribute('aria-disabled', 'true');
+        status.textContent = 'Checking due dates…';
+        const url = new URL(open.dataset.summaryUrl, window.location.href);
+        url.searchParams.set('due_from', from.value);
+        url.searchParams.set('due_to', to.value);
 
         try {
-            const response = await fetch(open.dataset.summaryUrl, {
+            const response = await fetch(url, {
                 headers: {'Accept': 'application/json'},
                 cache: 'no-store',
                 signal: current.signal,
@@ -58,21 +82,32 @@ function toggleAllAccordions() {
             if (!response.ok) throw new Error('Could not load loan update');
             const result = await response.json();
             if (request !== current || current.signal.aborted) return;
+            if (result.count === 0) {
+                status.textContent = 'No matching loans. Try a different date range.';
+                return;
+            }
             if (typeof result.message !== 'string' || !result.message) throw new Error('Loan update is empty');
             preview.value = result.message;
+            preview.parentElement.hidden = false;
+            preview.scrollTop = 0;
             copy.disabled = false;
-            status.textContent = 'Ready to copy.';
+            status.textContent = result.count + (result.count === 1 ? ' loan' : ' loans') + ' · Ready to copy.';
         } catch {
             if (request !== current || current.signal.aborted) return;
-            status.textContent = 'Could not load the loan update. Close this window and try again.';
+            status.textContent = 'Could not load the loan update. Check your dates and try again.';
+        } finally {
+            if (request === current) generate.removeAttribute('aria-disabled');
         }
     });
 
     copy.addEventListener('click', async () => {
+        const current = request;
         try {
             await navigator.clipboard.writeText(preview.value);
+            if (request !== current) return;
             status.textContent = 'Copied. Paste the message into WhatsApp.';
         } catch {
+            if (request !== current) return;
             preview.focus();
             preview.select();
             status.textContent = 'Message selected. Use your device’s Copy command.';

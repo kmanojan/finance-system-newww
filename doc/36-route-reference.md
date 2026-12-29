@@ -66,6 +66,7 @@ This is the declared endpoint catalogue, not proof that an operation is permitte
 | `GET\|HEAD` | `/loans/party-report/loans` | `LoanController@partyFacilities` |
 | `GET\|HEAD` | `/loans/schedules` | `LoanController@schedules` |
 | `GET\|HEAD` | `/loans/settlements` | `LoanController@settlements` |
+| `GET\|HEAD` | `/loans/weekly-summary` | `LoanController@weeklySummary` (requires `due_from` and `due_to` in `YYYY-MM-DD` format) |
 | `DELETE` | `/loans/{id}` | `LoanController@destroy` |
 | `GET\|HEAD` | `/loans/{id}` | `LoanController@show` |
 | `PUT` | `/loans/{id}` | `LoanController@update` |

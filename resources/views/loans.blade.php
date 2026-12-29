@@ -103,6 +103,9 @@
 @endsection
 
 @section('modals')
+    @php
+        $weekStart = \Carbon\CarbonImmutable::today('Asia/Colombo')->startOfWeek(\Carbon\CarbonInterface::MONDAY);
+    @endphp
     <div class="modal-backdrop" id="loanWeeklySummaryModal">
         <div class="modal-card li-summary-dialog">
             <div class="modal-header">
@@ -110,8 +113,22 @@
                 <button type="button" class="btn-close" aria-label="Close" onclick="closeModal('loanWeeklySummaryModal')">&times;</button>
             </div>
             <div class="modal-body">
-                <label class="form-label" for="loan-weekly-message">Message preview</label>
-                <textarea id="loan-weekly-message" rows="14" readonly></textarea>
+                <p class="li-summary-hint" id="loan-range-hint">Include loans whose next unpaid due date falls within these dates. @if($hasFilters)Your loan filters also apply.@endif</p>
+                <form class="li-summary-range" aria-describedby="loan-range-hint">
+                    <div class="li-field">
+                        <label for="loan-due-from">From date</label>
+                        <input id="loan-due-from" type="date" name="due_from" value="{{ $weekStart->toDateString() }}" required autofocus>
+                    </div>
+                    <div class="li-field">
+                        <label for="loan-due-to">To date</label>
+                        <input id="loan-due-to" type="date" name="due_to" value="{{ $weekStart->addDays(6)->toDateString() }}" required>
+                    </div>
+                    <button type="submit" class="li-button" data-no-spinner>Preview message</button>
+                </form>
+                <div class="li-summary-preview" hidden>
+                    <label class="form-label" for="loan-weekly-message">WhatsApp message</label>
+                    <textarea id="loan-weekly-message" rows="11" readonly></textarea>
+                </div>
                 <p class="li-summary-status" data-loan-summary-status role="status" aria-live="polite"></p>
             </div>
             <div class="modal-footer">
