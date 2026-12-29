@@ -222,3 +222,13 @@ The loan register now prioritises **Total to settle**, with unpaid principal and
 Design direction: Taste's achromatic-ledger composition (seed 1771249544), adapted to the established Apptimus palette and typography. The main question is “How much remains to settle, and which loan needs attention?” The principal/interest split is the identifying financial detail. No decorative charts or screenshots were added.
 
 Validation: 60 loan tests / 646 assertions; browser checks at 320, 390, 768, 1024 and 1440 pixels with synthetic local loans, including large amounts and long lender names. Checked light/dark themes, search, empty results, status changes from page two, lender picker, quick edit and expand-all. Browser geometry checks found no page-level horizontal overflow.
+
+#### Weekly loan payment API
+
+Signed-in users can request `GET /loans/payment-dues`. It reads active and defaulted loans across all pages using the register filters. Dates use Sri Lanka time. The response includes `as_of`, `week_start` (Monday), `week_end` (Sunday) and three lists.
+
+- `overdue` contains unpaid amounts due before today, including earlier days of this week.
+- `due_this_week` contains all remaining payments due today through Sunday. Each loan has a `payments` list containing `due_date`, `interest_due` and `principal_due` in the loan currency. A loan can have separate dates in both lists. The WhatsApp preview keeps just the next current or future due date in the chosen range.
+- `principal_review` flags active loans where principal remains outstanding past maturity, a positive interest period due on or after maturity was paid in full, no overdue interest remains and the schedule has another unpaid period today or later. The preview shows these principal dates separately and omits the flagged principal from the copied message. This is a review flag only. It neither settles the principal nor extends the loan. Any upcoming interest remains eligible. Principal-only loans and defaulted loans retain their recorded maturity dates.
+
+Both reports use recorded payments through today, exclude skipped interest periods and leave loan data unchanged.

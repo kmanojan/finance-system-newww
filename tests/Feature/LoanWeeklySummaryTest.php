@@ -98,7 +98,7 @@ Last paid · 25 Nov 2026
 TEXT, $wednesday);
 
         $this->getJson('/loans/weekly-summary?due_from=2026-11-24&due_to=2026-11-29&include_overdue=0')
-            ->assertOk()->assertExactJson(['count' => 0, 'message' => '']);
+            ->assertOk()->assertExactJson(['count' => 0, 'message' => '', 'principal_review' => []]);
         $next = $this->getJson('/loans/weekly-summary?due_from=2026-11-24&due_to=2026-12-31&include_overdue=0')
             ->assertOk()->assertJsonPath('count', 1)->json('message');
         $this->assertStringContainsString('*Upcoming* · 30 Nov 2026', $next);
@@ -133,6 +133,73 @@ TEXT, $wednesday);
         $this->assertSame(1, substr_count($message, '*Pending payments*'));
         $this->getJson($url.'&search=LN-LATE')->assertJsonPath('count', 1);
         $this->getJson($url.'&start_date=2027-12-01')->assertJsonPath('count', 0);
+    }
+
+    public function test_paid_interest_with_a_continuing_schedule_flags_old_principal_for_review_without_altering_it(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-29 09:00', 'Asia/Colombo'));
+        $loan = DB::table('loans')->insertGetId([
+            'loan_code' => 'LN-0026', 'lender_name' => 'Example', 'principal_amount' => 300000,
+            'currency' => 'LKR', 'claimed_date' => '2026-05-04', 'status' => 'active', 'maturity_date' => '2026-07-07',
+        ]);
+        DB::table('loan_interest_schedule')->insert([
+            ['loan_id' => $loan, 'due_date' => '2026-12-04', 'interest_amount' => 1000, 'paid_amount' => 1000, 'paid_date' => '2026-12-04', 'status' => 'paid'],
+            ['loan_id' => $loan, 'due_date' => '2027-01-06', 'interest_amount' => 1000, 'paid_amount' => 0, 'paid_date' => null, 'status' => 'pending'],
+        ]);
+
+        $response = $this->getJson('/loans/payment-dues?status=active')->assertOk()
+            ->assertJsonPath('as_of', '2026-12-29')->assertJsonPath('week_start', '2026-12-28')
+            ->assertJsonPath('week_end', '2027-01-03')->assertJsonPath('overdue', [])->assertJsonPath('due_this_week', [])
+            ->assertJsonPath('principal_review.0.loan_code', 'LN-0026')
+            ->assertJsonPath('principal_review.0.maturity_date', '2026-07-07')
+            ->assertJsonPath('principal_review.0.outstanding_principal', 300000)
+            ->assertJsonPath('principal_review.0.interest_paid_through', '2026-12-04')
+            ->assertJsonPath('principal_review.0.next_interest_due', '2027-01-06');
+        $this->assertTrue($response->headers->hasCacheControlDirective('no-store'));
+        $this->getJson('/loans/weekly-summary?due_from=2026-12-28&due_to=2027-01-03')
+            ->assertOk()->assertJsonPath('count', 0)->assertJsonPath('message', '')
+            ->assertJsonPath('principal_review.0.loan_code', 'LN-0026');
+        $this->travelTo(CarbonImmutable::parse('2027-01-04 09:00', 'Asia/Colombo'));
+        $this->getJson('/loans/payment-dues')->assertJsonPath('overdue', [])
+            ->assertJsonPath('due_this_week.0.payments.0.due_date', '2027-01-06')
+            ->assertJsonPath('due_this_week.0.payments.0.principal_due', 0);
+        $this->assertDatabaseHas('loans', ['id' => $loan, 'maturity_date' => '2026-07-07', 'status' => 'active']);
+        $this->assertDatabaseCount('loan_principal_records', 0);
+    }
+
+    public function test_week_api_preserves_actual_arrears_and_returns_all_remaining_dates_through_sunday(): void
+    {
+        $fields = ['lender_name' => 'Example', 'principal_amount' => 10000, 'currency' => 'LKR',
+            'claimed_date' => '2026-10-01', 'status' => 'active'];
+        $loan = DB::table('loans')->insertGetId($fields + ['loan_code' => 'LN-MIX', 'maturity_date' => '2026-11-15']);
+        $principalOnly = DB::table('loans')->insertGetId($fields + ['loan_code' => 'LN-ONLY', 'maturity_date' => '2026-11-12']);
+        DB::table('loan_principal_records')->insert([
+            'loan_id' => $principalOnly, 'record_type' => 'repayment', 'amount' => 2000, 'record_date' => '2026-11-11',
+        ]);
+        foreach ([
+            ['2026-11-15', 120, 120, 'paid'], ['2026-11-23', 500, 250, 'partially_paid'],
+            ['2026-11-24', 500, 0, 'skipped'], ['2026-11-25', 90.25, 0, 'pending'],
+            ['2026-11-29', 100, 0, 'pending'], ['2026-11-30', 110, 0, 'pending'],
+        ] as [$due, $amount, $paid, $status]) {
+            DB::table('loan_interest_schedule')->insert([
+                'loan_id' => $loan, 'due_date' => $due, 'interest_amount' => $amount,
+                'paid_amount' => $paid, 'status' => $status,
+            ]);
+        }
+
+        $this->getJson('/loans/payment-dues?page=8')->assertOk()
+            ->assertJsonPath('principal_review', [])->assertJsonCount(2, 'overdue')
+            ->assertJsonPath('overdue.0.loan_code', 'LN-ONLY')->assertJsonPath('overdue.0.payments.0.principal_due', 8000)
+            ->assertJsonPath('overdue.1.loan_code', 'LN-MIX')->assertJsonCount(2, 'overdue.1.payments')
+            ->assertJsonPath('overdue.1.payments.0.principal_due', 10000)
+            ->assertJsonPath('overdue.1.payments.1.interest_due', 250)
+            ->assertJsonCount(1, 'due_this_week')->assertJsonCount(2, 'due_this_week.0.payments')
+            ->assertJsonPath('due_this_week.0.loan_code', 'LN-MIX')
+            ->assertJsonPath('due_this_week.0.payments.0.interest_due', 90.25)
+            ->assertJsonPath('due_this_week.0.payments.1.due_date', '2026-11-29');
+        $this->getJson('/loans/payment-dues?search=LN-ONLY')->assertJsonCount(1, 'overdue')->assertJsonPath('due_this_week', []);
+        auth()->logout();
+        $this->getJson('/loans/payment-dues')->assertUnauthorized();
     }
 
     public function test_active_preview_carries_overdue_loans_across_pages_without_hiding_interest_or_duplicating_principal(): void

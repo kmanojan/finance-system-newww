@@ -3,76 +3,28 @@
 namespace App\Services;
 
 use Carbon\CarbonImmutable;
-use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 
 class LoanWeeklySummary
 {
-    /** @return array{count: int, message: string} */
+    /** @return array{count: int, message: string, principal_review: array} */
     public static function build(
-        Collection $loans,
-        Collection $schedulesByLoan,
-        Collection $recordsByLoan,
-        Collection $parties,
+        iterable $loans,
+        string $today,
         string $from,
         string $to,
         bool $filtered,
         bool $includeOverdue = true,
     ): array {
-        $today = CarbonImmutable::today('Asia/Colombo')->toDateString();
-        $loans = $loans->whereIn('status', ['active', 'defaulted'])
-            ->filter(fn ($loan) => self::date($loan->claimed_date ?: $loan->start_date) <= $today);
-
-        $references = $loans->flatMap(fn ($loan) => $schedulesByLoan
-            ->get($loan->id, collect())->map(fn ($row) => "LOAN-INT-{$loan->id}-{$row->id}"))->all();
-        $transactions = collect();
-        foreach (array_chunk($references, 500) as $chunk) {
-            $transactions = $transactions->concat(DB::table('transactions')->where('type', 'expense')
-                ->whereIn('reference_no', $chunk)->where('amount', '>', 0)
-                ->get(['reference_no', 'transaction_date', 'amount', 'currency', 'payment_status']));
-        }
-        $transactions = $transactions->groupBy('reference_no');
-
+        $review = [];
         $sections = [];
         $loanCount = 0;
         $hasEarlierDues = false;
         foreach ($loans as $loan) {
-            $schedules = $schedulesByLoan->get($loan->id, collect());
-            $records = $recordsByLoan->get($loan->id, collect())
-                ->filter(fn ($row) => self::date($row->record_date) <= $today);
-            $repayments = $records->where('record_type', 'repayment')->where('amount', '>', 0);
-            $lastPaid = self::date($repayments->max('record_date'));
-            $dues = [];
-            $maturity = self::date($loan->maturity_date);
-            if ($maturity) {
-                $balance = LoanBalanceService::calculate($loan, $schedules, $records);
-                $principal = self::cents($balance['outstanding_principal']);
-                if ($principal > 0) {
-                    $dues[$maturity]['principal'] = $principal;
-                    $dues[$maturity]['principalPaid'] = $balance['principal_repaid'] > 0;
-                }
+            $conflict = $loan['review'];
+            if ($conflict && $conflict['maturity_date'] <= $to && ($includeOverdue || $conflict['maturity_date'] >= $from)) {
+                $review[] = ['loan_id' => $loan['loan_id'], 'loan_code' => $loan['loan_code']] + $conflict;
             }
-
-            foreach ($schedules as $period) {
-                $reference = "LOAN-INT-{$loan->id}-{$period->id}";
-                $paid = 0;
-                foreach (self::interestEntries($loan, $period, $transactions->get($reference, collect())) as $entry) {
-                    if ($entry['date'] > $today) {
-                        continue;
-                    }
-                    $paid += $entry['amount'];
-                    $lastPaid = max($lastPaid, $entry['date']);
-                }
-
-                $due = self::date($period->due_date);
-                $remaining = self::cents($period->interest_amount) - $paid;
-                if ($due && $period->status !== 'skipped' && $remaining > 0) {
-                    $dues[$due]['interest'] = ($dues[$due]['interest'] ?? 0) + $remaining;
-                    $dues[$due]['interestPaid'] = ($dues[$due]['interestPaid'] ?? false) || $paid > 0;
-                }
-            }
-
-            $dues = self::reportDues($dues, $from, $to, $today, $includeOverdue);
+            $dues = self::reportDues($loan['dues'], $from, $to, $today, $includeOverdue);
             $next = array_key_first($dues);
             if ($next === null) {
                 continue;
@@ -85,9 +37,7 @@ class LoanWeeklySummary
                 $groups[$date < $today ? 'overdue' : 'pending'][$date] = $amounts;
             }
             foreach ($groups as $group => $payments) {
-                $sections[$group][array_key_first($payments)][] = self::loanBlock(
-                    $loan, $parties, $payments, $today, $lastPaid,
-                );
+                $sections[$group][array_key_first($payments)][] = self::loanBlock($loan, $payments, $today);
             }
         }
 
@@ -109,17 +59,15 @@ class LoanWeeklySummary
 
         return [
             'count' => $loanCount,
+            'principal_review' => $review,
             'message' => $messages ? $header."\n\n".implode("\n\n", $messages) : '',
         ];
     }
 
-    private static function loanBlock(object $loan, Collection $parties, array $dues, string $today, ?string $lastPaid): string
+    private static function loanBlock(array $loan, array $dues, string $today): string
     {
-        $code = $loan->loan_code ?: 'LN-'.str_pad($loan->id, 4, '0', STR_PAD_LEFT);
-        $party = $parties->get($loan->party_id)?->name ?: $loan->lender_name;
-        $party = trim(preg_replace('/\s+/u', ' ', $party ?? '')) ?: 'Party not recorded';
-        $heading = str_replace('*', '∗', "{$code} · {$party}");
-        $money = fn (int $amount) => $loan->currency.' '.number_format($amount / 100, $amount % 100 ? 2 : 0);
+        $heading = str_replace('*', '∗', $loan['loan_code'].' · '.$loan['party']);
+        $money = fn (int $amount) => $loan['currency'].' '.number_format($amount / 100, $amount % 100 ? 2 : 0);
         $lines = ["*{$heading}*"];
         foreach ($dues as $date => $amounts) {
             $status = match (true) {
@@ -129,7 +77,7 @@ class LoanWeeklySummary
             };
             $lines[] = "*{$status}* · ".self::label($date);
             if ($date === array_key_first($dues)) {
-                $lines[] = 'Original loan · '.$money(self::cents($loan->principal_amount));
+                $lines[] = 'Original loan · '.$money((int) round($loan['original_principal'] * 100));
             }
             foreach (['interest', 'principal'] as $kind) {
                 if (! isset($amounts[$kind])) {
@@ -143,7 +91,7 @@ class LoanWeeklySummary
                 $lines[] = $label.' · '.$money($amounts[$kind])." · {$payment}";
             }
         }
-        $lines[] = 'Last paid · '.self::label($lastPaid);
+        $lines[] = 'Last paid · '.self::label($loan['last_paid_date']);
 
         return implode("\n", $lines);
     }
@@ -182,37 +130,6 @@ class LoanWeeklySummary
         }
 
         return $selected;
-    }
-
-    private static function interestEntries(object $loan, object $period, Collection $transactions): array
-    {
-        $entries = [];
-        $ledgerAmount = 0;
-        foreach ($transactions as $transaction) {
-            $amount = self::cents($transaction->amount);
-            // An existing ledger row cannot also be treated as an unlinked legacy payment.
-            $ledgerAmount += $amount;
-            if ($transaction->currency === $loan->currency && $transaction->payment_status === 'completed') {
-                $entries[] = ['amount' => $amount, 'date' => self::date($transaction->transaction_date)];
-            }
-        }
-
-        $legacy = self::cents($period->paid_amount) - $ledgerAmount;
-        if ($legacy > 0) {
-            $entries[] = ['amount' => $legacy, 'date' => self::date($period->paid_date)];
-        }
-
-        return $entries;
-    }
-
-    private static function cents($amount): int
-    {
-        return (int) round((float) $amount * 100);
-    }
-
-    private static function date(?string $value): ?string
-    {
-        return $value ? substr($value, 0, 10) : null;
     }
 
     private static function label(?string $date): string

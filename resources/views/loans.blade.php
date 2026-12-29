@@ -129,6 +129,11 @@
                         Include overdue payments from before this range
                     </label>
                 </form>
+                <details class="li-principal-review" hidden>
+                    <summary>Review principal dates (<span data-review-count></span>)</summary>
+                    <p>Interest is up to date, but the recorded principal dates have passed. These principal balances remain outstanding and are excluded from the message.</p>
+                    <ul></ul>
+                </details>
                 <div class="li-summary-preview" hidden>
                     <label class="form-label" for="loan-weekly-message">WhatsApp message</label>
                     <textarea id="loan-weekly-message" rows="11" readonly></textarea>

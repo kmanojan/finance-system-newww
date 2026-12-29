@@ -62,6 +62,7 @@ This is the declared endpoint catalogue, not proof that an operation is permitte
 |---|---|---|
 | `GET\|HEAD` | `/loans` | `LoanController@index` |
 | `POST` | `/loans` | `LoanController@store` |
+| `GET\|HEAD` | `/loans/payment-dues` | `LoanController@paymentDues` (signed-in weekly JSON with `overdue`, `due_this_week` and `principal_review`) |
 | `GET\|HEAD` | `/loans/party-report` | `LoanController@partyReport` |
 | `GET\|HEAD` | `/loans/party-report/loans` | `LoanController@partyFacilities` |
 | `GET\|HEAD` | `/loans/schedules` | `LoanController@schedules` |

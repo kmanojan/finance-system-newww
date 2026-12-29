@@ -40,6 +40,11 @@ function toggleAllAccordions() {
     const from = form.elements.due_from;
     const to = form.elements.due_to;
     const preview = document.getElementById('loan-weekly-message');
+    const review = dialog.querySelector('.li-principal-review');
+    const reviewList = review.querySelector('ul');
+    const formatDate = date => new Date(date + 'T00:00:00').toLocaleDateString('en-GB', {
+        day: 'numeric', month: 'short', year: 'numeric',
+    });
     const copy = dialog.querySelector('[data-loan-summary-copy]');
     const status = dialog.querySelector('[data-loan-summary-status]');
     let request;
@@ -51,6 +56,9 @@ function toggleAllAccordions() {
         generate.removeAttribute('aria-disabled');
         preview.value = '';
         preview.parentElement.hidden = true;
+        review.hidden = true;
+        review.open = false;
+        reviewList.replaceChildren();
         copy.disabled = true;
         status.textContent = '';
     }
@@ -83,8 +91,25 @@ function toggleAllAccordions() {
             if (!response.ok) throw new Error('Could not load loan update');
             const result = await response.json();
             if (request !== current || current.signal.aborted) return;
+            const conflicts = result.principal_review || [];
+            if (conflicts.length) {
+                review.querySelector('[data-review-count]').textContent = conflicts.length;
+                for (const loan of conflicts) {
+                    const item = document.createElement('li');
+                    const link = document.createElement('a');
+                    link.href = '/loans/' + encodeURIComponent(loan.loan_id);
+                    link.target = '_blank';
+                    link.rel = 'noopener';
+                    link.textContent = loan.loan_code;
+                    item.append(link, ' · Principal date ' + formatDate(loan.maturity_date)
+                        + ' · Next interest ' + formatDate(loan.next_interest_due));
+                    reviewList.append(item);
+                }
+                review.hidden = false;
+            }
             if (result.count === 0) {
-                status.textContent = 'No matching loans. Try a different date range.';
+                status.textContent = conflicts.length ? 'No payments to copy. Check the principal dates above.'
+                    : 'No matching loans. Try a different date range.';
                 return;
             }
             if (typeof result.message !== 'string' || !result.message) throw new Error('Loan update is empty');

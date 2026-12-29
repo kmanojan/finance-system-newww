@@ -8,12 +8,14 @@ use App\Services\LoanBalanceService;
 use App\Services\LoanFlowService;
 use App\Services\LoanInterestPaymentService;
 use App\Services\LoanMentionSearch;
+use App\Services\LoanPaymentDues;
 use App\Services\LoanPrincipalCorrectionService;
 use App\Services\LoanSettlementNoteService;
 use App\Services\LoanWeeklySummary;
 use App\Services\PeriodLockService;
 use App\Services\TransactionPostingService;
 use Carbon\Carbon;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Pagination\Paginator;
@@ -29,6 +31,11 @@ class LoanController extends Controller
         return $this->register($request);
     }
 
+    public function paymentDues(Request $request)
+    {
+        return $this->paymentReport($request, ['current_week' => true]);
+    }
+
     public function weeklySummary(Request $request)
     {
         $dueRange = $request->validate([
@@ -37,6 +44,11 @@ class LoanController extends Controller
             'include_overdue' => 'sometimes|boolean',
         ]);
 
+        return $this->paymentReport($request, $dueRange);
+    }
+
+    private function paymentReport(Request $request, array $dueRange)
+    {
         return DB::transaction(function () use ($request, $dueRange) {
             if (DB::getDriverName() === 'pgsql' && DB::transactionLevel() === 1) {
                 DB::statement('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
@@ -161,14 +173,21 @@ class LoanController extends Controller
         }
 
         if ($dueRange !== null) {
+            $asOf = CarbonImmutable::today('Asia/Colombo');
+            $payments = LoanPaymentDues::forLoans(
+                $loans, $schedulesByLoan, $recordsByLoan, $partiesById, $asOf->toDateString(),
+            );
             $filtered = $search !== '' || $startDate || $endDate || $request->filled('party_id')
                 || ($request->filled('status') && $request->input('status') !== 'all');
 
-            return response()->json(LoanWeeklySummary::build(
-                $loans, $schedulesByLoan, $recordsByLoan, $partiesById,
-                $dueRange['due_from'], $dueRange['due_to'], $filtered,
-                (bool) ($dueRange['include_overdue'] ?? true),
-            ))->header('Cache-Control', 'private, no-store');
+            $report = isset($dueRange['current_week'])
+                ? LoanPaymentDues::thisWeek($payments, $asOf)
+                : LoanWeeklySummary::build(
+                    $payments, $asOf->toDateString(), $dueRange['due_from'], $dueRange['due_to'],
+                    $filtered, (bool) ($dueRange['include_overdue'] ?? true),
+                );
+
+            return response()->json($report)->header('Cache-Control', 'private, no-store');
         }
 
         $totalWantToPaid = $loans->whereIn('status', ['active', 'pending', 'defaulted'])->sum('total_outstanding');
