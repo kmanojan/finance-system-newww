@@ -76,15 +76,23 @@ class LoanWeeklySummaryTest extends TestCase
         $wednesday = $this->getJson('/loans/weekly-summary?search=LN-WEEK&page=99&due_from=2026-11-23&due_to=2026-12-31')
             ->assertOk()->assertJsonPath('count', 1)->json('message');
         $this->assertSame(<<<'TEXT'
-*Pending loan payments*
+*Loan payment update*
 23 Nov 2026 to 31 Dec 2026
 As of 25 Nov 2026 · Filtered loans
+
+*Overdue payments*
 
 *LN-WEEK · Example Capital*
 *Overdue* · 23 Nov 2026
 Original loan · LKR 100,000
 Interest due · LKR 5,000 · Partially paid
+Last paid · 25 Nov 2026
+
+*Pending payments*
+
+*LN-WEEK · Example Capital*
 *Upcoming* · 30 Nov 2026
+Original loan · LKR 100,000
 Interest due · LKR 4,500 · Unpaid
 Last paid · 25 Nov 2026
 TEXT, $wednesday);
@@ -94,6 +102,8 @@ TEXT, $wednesday);
         $next = $this->getJson('/loans/weekly-summary?due_from=2026-11-24&due_to=2026-12-31&include_overdue=0')
             ->assertOk()->assertJsonPath('count', 1)->json('message');
         $this->assertStringContainsString('*Upcoming* · 30 Nov 2026', $next);
+        $this->assertStringContainsString('*Pending payments*', $next);
+        $this->assertStringNotContainsString('*Overdue payments*', $next);
         $this->assertStringNotContainsString('*Overdue*', $next);
         $this->assertDatabaseCount('transactions', 2);
     }
@@ -119,7 +129,8 @@ TEXT, $wednesday);
         $this->assertStringContainsString("*LN-TODAY · Party A*\n*Due today* · 29 Dec 2027", $message);
         $this->assertStringContainsString("*LN-FUTURE · Party A*\n*Upcoming* · 30 Dec 2027", $message);
         $this->assertStringContainsString("Principal due · LKR 300,000 · Unpaid\nLast paid · Not recorded", $message);
-        $this->assertMatchesRegularExpression('/LN-LATE.*LN-TODAY.*LN-FUTURE/s', $message);
+        $this->assertMatchesRegularExpression('/\*Overdue payments\*.*LN-LATE.*\*Pending payments\*.*LN-TODAY.*LN-FUTURE/s', $message);
+        $this->assertSame(1, substr_count($message, '*Pending payments*'));
         $this->getJson($url.'&search=LN-LATE')->assertJsonPath('count', 1);
         $this->getJson($url.'&start_date=2027-12-01')->assertJsonPath('count', 0);
     }
@@ -155,6 +166,8 @@ TEXT, $wednesday);
         $url = '/loans/weekly-summary?status=active&page=4&due_from=2026-12-28&due_to=2027-01-03';
         $message = $this->getJson($url)->assertOk()->assertJsonPath('count', 4)->json('message');
         $this->assertStringContainsString('earlier overdue payments', $message);
+        $this->assertSame(1, substr_count($message, '*Overdue payments*'));
+        $this->assertStringNotContainsString('*Pending payments*', $message);
         foreach (['LN-0108', 'LN-0107', 'LN-0103', 'LN-0099'] as $code) {
             $this->assertSame(1, substr_count($message, $code));
         }

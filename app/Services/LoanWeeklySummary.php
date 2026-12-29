@@ -33,7 +33,8 @@ class LoanWeeklySummary
         }
         $transactions = $transactions->groupBy('reference_no');
 
-        $blocks = [];
+        $sections = [];
+        $loanCount = 0;
         $hasEarlierDues = false;
         foreach ($loans as $loan) {
             $schedules = $schedulesByLoan->get($loan->id, collect());
@@ -78,50 +79,73 @@ class LoanWeeklySummary
             }
 
             $hasEarlierDues = $hasEarlierDues || $next < $from;
-            $code = $loan->loan_code ?: 'LN-'.str_pad($loan->id, 4, '0', STR_PAD_LEFT);
-            $party = $parties->get($loan->party_id)?->name ?: $loan->lender_name;
-            $party = trim(preg_replace('/\s+/u', ' ', $party ?? '')) ?: 'Party not recorded';
-            $heading = str_replace('*', '∗', "{$code} · {$party}");
-            $money = fn (int $amount) => $loan->currency.' '.number_format($amount / 100, $amount % 100 ? 2 : 0);
-            $lines = ["*{$heading}*"];
+            $loanCount++;
+            $groups = [];
             foreach ($dues as $date => $amounts) {
-                $status = match (true) {
-                    $date < $today => 'Overdue',
-                    $date === $today => 'Due today',
-                    default => 'Upcoming',
-                };
-                $lines[] = "*{$status}* · ".self::label($date);
-                if ($date === $next) {
-                    $lines[] = 'Original loan · '.$money(self::cents($loan->principal_amount));
-                }
-                foreach (['interest', 'principal'] as $kind) {
-                    if (! isset($amounts[$kind])) {
-                        continue;
-                    }
-                    $payment = $amounts[$kind.'Paid'] ? 'Partially paid' : 'Unpaid';
-                    $label = ucfirst($kind).' due';
-                    if ($kind === 'interest' && isset($amounts['interestThrough'])) {
-                        $label = 'Interest through '.self::label($amounts['interestThrough']);
-                    }
-                    $lines[] = $label.' · '.$money($amounts[$kind])." · {$payment}";
-                }
+                $groups[$date < $today ? 'overdue' : 'pending'][$date] = $amounts;
             }
-            $lines[] = 'Last paid · '.self::label($lastPaid);
-            $blocks[$next][] = implode("\n", $lines);
+            foreach ($groups as $group => $payments) {
+                $sections[$group][array_key_first($payments)][] = self::loanBlock(
+                    $loan, $parties, $payments, $today, $lastPaid,
+                );
+            }
         }
 
-        ksort($blocks);
-        $messages = array_merge(...array_values($blocks));
+        $messages = [];
+        foreach (['overdue' => 'Overdue payments', 'pending' => 'Pending payments'] as $group => $title) {
+            if (isset($sections[$group])) {
+                ksort($sections[$group]);
+                $messages[] = "*{$title}*";
+                foreach ($sections[$group] as $blocks) {
+                    array_push($messages, ...$blocks);
+                }
+            }
+        }
         $range = $from === $to ? self::label($from) : self::label($from).' to '.self::label($to);
         if ($hasEarlierDues) {
             $range .= ' + earlier overdue payments';
         }
-        $header = "*Pending loan payments*\n{$range}\nAs of ".self::label($today).($filtered ? ' · Filtered loans' : '');
+        $header = "*Loan payment update*\n{$range}\nAs of ".self::label($today).($filtered ? ' · Filtered loans' : '');
 
         return [
-            'count' => count($messages),
+            'count' => $loanCount,
             'message' => $messages ? $header."\n\n".implode("\n\n", $messages) : '',
         ];
+    }
+
+    private static function loanBlock(object $loan, Collection $parties, array $dues, string $today, ?string $lastPaid): string
+    {
+        $code = $loan->loan_code ?: 'LN-'.str_pad($loan->id, 4, '0', STR_PAD_LEFT);
+        $party = $parties->get($loan->party_id)?->name ?: $loan->lender_name;
+        $party = trim(preg_replace('/\s+/u', ' ', $party ?? '')) ?: 'Party not recorded';
+        $heading = str_replace('*', '∗', "{$code} · {$party}");
+        $money = fn (int $amount) => $loan->currency.' '.number_format($amount / 100, $amount % 100 ? 2 : 0);
+        $lines = ["*{$heading}*"];
+        foreach ($dues as $date => $amounts) {
+            $status = match (true) {
+                $date < $today => 'Overdue',
+                $date === $today => 'Due today',
+                default => 'Upcoming',
+            };
+            $lines[] = "*{$status}* · ".self::label($date);
+            if ($date === array_key_first($dues)) {
+                $lines[] = 'Original loan · '.$money(self::cents($loan->principal_amount));
+            }
+            foreach (['interest', 'principal'] as $kind) {
+                if (! isset($amounts[$kind])) {
+                    continue;
+                }
+                $payment = $amounts[$kind.'Paid'] ? 'Partially paid' : 'Unpaid';
+                $label = ucfirst($kind).' due';
+                if ($kind === 'interest' && isset($amounts['interestThrough'])) {
+                    $label = 'Interest through '.self::label($amounts['interestThrough']);
+                }
+                $lines[] = $label.' · '.$money($amounts[$kind])." · {$payment}";
+            }
+        }
+        $lines[] = 'Last paid · '.self::label($lastPaid);
+
+        return implode("\n", $lines);
     }
 
     private static function reportDues(array $dues, string $from, string $to, string $today, bool $includeOverdue): array
